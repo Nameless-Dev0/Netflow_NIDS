@@ -191,22 +191,27 @@ PHASE 4: HELD-OUT TEST EVALUATION AND BENCHMARKING (04_evaluation_and_comparison
 
 Begin with Phase 1 now. Inspect the Colab workspace and dataset path first, then create the src/ modules and 01_eda_and_audit.ipynb.
 ```
-## Execution, Git, and Colab Runtime Rules
+## Execution, Git, and Clean Output Rules
 
-- **Zero Local Compute:** Never run `python`, `pip`, `pytest`, or any data/ML commands in the local VS Code terminal. Lightweight `git` commands (`git status`, `git add`, `git commit`, `git push`) are permitted locally; all Python execution must occur exclusively inside Jupyter notebook cells attached to the remote Google Colab kernel.
+- **Zero Local Compute:** Never run `python`, `pip`, `pytest`, or any data/ML commands in the local VS Code terminal. Only lightweight `git` commands (`git status`, `git add`, `git commit`, `git push`) are permitted locally; all Python execution must occur exclusively inside Jupyter notebook cells attached to the remote Google Colab kernel.
+- **No Miscellaneous or Runtime Outputs:**
+  - Do not print or display any kernel, hardware, host, environment, or setup diagnostics anywhere in notebooks or `src/*.py` files (no `hostname`, `nproc`, `free -h`, `nvidia-smi`, package install logs, `git pull` stdout, Drive mount messages, or progress/debug banners).
+  - Suppress stdout/stderr in setup cells (Drive mount, Git sync, package installs) and keep any RAM/GPU sanity checks completely silent (raise an exception only if a requirement is not met).
+  - Notebooks must contain only analysis tables, evaluation metrics, and clean plots.
 - **Git Version Control Workflow:**
-  - Keep all reusable code in `src/*.py` and notebooks in the repository root (`01_eda_and_audit.ipynb` through `04_evaluation_and_comparison.ipynb`).
-  - Never commit `.csv`, `.parquet`, trained model binaries, or secrets. Keep `.gitignore` updated accordingly.
-  - Make small, logical commits at the end of each phase (for example, `phase 1: data audit and eda`).
-  - Cell 1 of every notebook must mount Google Drive and sync the GitHub repository into `/content/GP_WORK` (cloning if absent, otherwise `git pull --ff-only`) using `GITHUB_TOKEN` from `google.colab.userdata` (falling back to `getpass.getpass` if running via VS Code without Colab Secrets), then insert `/content/GP_WORK` into `sys.path` and enable `%load_ext autoreload` with `%autoreload 2`.
+  - Repository: `https://github.com/Nameless-Dev0/Netflow_NIDS.git` (branch: `main`, public).
+  - Keep reusable code in `src/*.py` and thin notebooks in the root (`01_eda_and_audit.ipynb` through `04_evaluation_and_comparison.ipynb`).
+  - Never commit `.csv`, `.parquet`, or trained model binaries.
+  - Cell 1 of every notebook silently mounts Google Drive, clones or pulls `https://github.com/Nameless-Dev0/Netflow_NIDS.git` into `/content/Netflow_NIDS` over plain HTTPS (no tokens, `.env`, `userdata`, or `getpass`), adds `/content/Netflow_NIDS` to `sys.path`, and enables `%load_ext autoreload` with `%autoreload 2`—producing no cell output on success.
 - **Google Drive Data and Artifact Paths:**
-  - Dataset path: `/content/drive/MyDrive/GP_WORK/data/NF-ToN-IoT-v2.csv`
-  - Checkpoints and outputs: save all Parquet splits, trained models, and evaluation JSON/CSV summaries to `/content/drive/MyDrive/GP_WORK/artifacts/`.
-- **Runtime Verification Guard (Cell 2 of Every Notebook):**
-  - Print hostname, CPU count, total RAM, and `nvidia-smi` output.
-  - Assert that host RAM is at least 40 GiB (abort if attached to a Standard RAM runtime).
-  - For Phases 3 and 4 (`03_modeling_and_tuning.ipynb` and `04_evaluation_and_comparison.ipynb`), assert that a CUDA GPU is available before training XGBoost, LightGBM, or CatBoost.
-- **Auto-Disconnect on Completion:**
-  - After saving all Phase 3 and Phase 4 artifacts to Google Drive, include a final cell calling `from google.colab import runtime; runtime.unassign()` so the GPU runtime releases automatically.
-- **Handoff Behavior:**
-  - After writing or updating `src/*.py` and notebook cells for a phase, commit and push changes (or pause for me to push) before running the notebook cells on the Colab kernel.
+  - Dataset: `/content/drive/MyDrive/GP_WORK/data/NF-ToN-IoT-v2.csv`
+  - Checkpoints and outputs: `/content/drive/MyDrive/GP_WORK/artifacts/`
+- **Phase-by-Phase Verification Gate:**
+  - Work on one phase at a time. Never start the next phase automatically.
+  - For each phase:
+    1. Implement the phase's `src/*.py` modules and notebook cells.
+    2. Self-verify all files before handoff: zero comments/docstrings, plain-text alphanumeric-only plot titles without bolding or symbols, idempotent cells, no miscellaneous/runtime printouts, and no local compute invoked.
+    3. Present a concise phase summary (files created/edited, checks passed, and any findings or decisions) and pause for explicit approval to commit, push, and run on Colab.
+    4. After the notebook is executed on Colab, read its saved outputs, verify the results against the phase goals, report the verification findings, and wait for explicit go-ahead before beginning the next phase.
+- **Auto-Disconnect on Heavy Phases:**
+  - After saving all Phase 3 and Phase 4 artifacts to Google Drive, silently call `from google.colab import runtime; runtime.unassign()` in the final cell.
