@@ -1,0 +1,11 @@
+data/
+artifacts/
+*.csv
+*.parquet
+*.pkl
+*.joblib
+*.cbm
+*.json
+__pycache__/
+.ipynb_checkpoints/
+.env
