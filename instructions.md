@@ -191,19 +191,22 @@ PHASE 4: HELD-OUT TEST EVALUATION AND BENCHMARKING (04_evaluation_and_comparison
 
 Begin with Phase 1 now. Inspect the Colab workspace and dataset path first, then create the src/ modules and 01_eda_and_audit.ipynb.
 ```
-## Execution and Colab Runtime Rules
+## Execution, Git, and Colab Runtime Rules
 
-- **Zero Local Compute:** Never run `python`, `pip`, `pytest`, or any data/ML commands in the local VS Code terminal. All execution must occur exclusively inside Jupyter notebook cells attached to the remote Google Colab kernel.
-- **Google Drive Paths:**
-  - Mount Google Drive at `/content/drive` in cell 1 of every notebook.
+- **Zero Local Compute:** Never run `python`, `pip`, `pytest`, or any data/ML commands in the local VS Code terminal. Lightweight `git` commands (`git status`, `git add`, `git commit`, `git push`) are permitted locally; all Python execution must occur exclusively inside Jupyter notebook cells attached to the remote Google Colab kernel.
+- **Git Version Control Workflow:**
+  - Keep all reusable code in `src/*.py` and notebooks in the repository root (`01_eda_and_audit.ipynb` through `04_evaluation_and_comparison.ipynb`).
+  - Never commit `.csv`, `.parquet`, trained model binaries, or secrets. Keep `.gitignore` updated accordingly.
+  - Make small, logical commits at the end of each phase (for example, `phase 1: data audit and eda`).
+  - Cell 1 of every notebook must mount Google Drive and sync the GitHub repository into `/content/GP_WORK` (cloning if absent, otherwise `git pull --ff-only`) using `GITHUB_TOKEN` from `google.colab.userdata` (falling back to `getpass.getpass` if running via VS Code without Colab Secrets), then insert `/content/GP_WORK` into `sys.path` and enable `%load_ext autoreload` with `%autoreload 2`.
+- **Google Drive Data and Artifact Paths:**
   - Dataset path: `/content/drive/MyDrive/GP_WORK/data/NF-ToN-IoT-v2.csv`
-  - Source modules: write every `.py` file to `/content/drive/MyDrive/GP_WORK/src/` using `%%writefile` cells and add `/content/drive/MyDrive/GP_WORK` to `sys.path`.
-  - Checkpoints and outputs: save all Parquet files, trained models, and JSON metrics to `/content/drive/MyDrive/GP_WORK/artifacts/`.
+  - Checkpoints and outputs: save all Parquet splits, trained models, and evaluation JSON/CSV summaries to `/content/drive/MyDrive/GP_WORK/artifacts/`.
 - **Runtime Verification Guard (Cell 2 of Every Notebook):**
   - Print hostname, CPU count, total RAM, and `nvidia-smi` output.
-  - Assert that host RAM is at least 40 GiB (abort with a clear message if attached to a Standard RAM runtime).
+  - Assert that host RAM is at least 40 GiB (abort if attached to a Standard RAM runtime).
   - For Phases 3 and 4 (`03_modeling_and_tuning.ipynb` and `04_evaluation_and_comparison.ipynb`), assert that a CUDA GPU is available before training XGBoost, LightGBM, or CatBoost.
 - **Auto-Disconnect on Completion:**
-  - After saving all Phase 3 and Phase 4 artifacts to Google Drive, include a final cell calling `from google.colab import runtime; runtime.unassign()` so the GPU runtime releases automatically and does not burn idle compute units.
+  - After saving all Phase 3 and Phase 4 artifacts to Google Drive, include a final cell calling `from google.colab import runtime; runtime.unassign()` so the GPU runtime releases automatically.
 - **Handoff Behavior:**
-  - If you cannot execute remote Colab cells directly, write the complete phase notebook cells and pause for manual cell execution before proceeding to the next phase.
+  - After writing or updating `src/*.py` and notebook cells for a phase, commit and push changes (or pause for me to push) before running the notebook cells on the Colab kernel.
