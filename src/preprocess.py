@@ -34,6 +34,7 @@ from src.data_io import (
 )
 
 DROPPED_TARGET_COL = "Label"
+PHASE2_META_VERSION = "phase2_v2_raw45_dedup"
 
 DROPPED_FEATURE_COLS = [
     "IPV4_SRC_ADDR",
@@ -258,6 +259,22 @@ def _build_dropped_columns_table(raw_df: pd.DataFrame, phase1_data: dict) -> pd.
     return pd.DataFrame(rows)
 
 
+def _phase1_exact_dup_verified_zero(phase1_data: dict, row_count: int) -> bool:
+    dup_rows = phase1_data.get("duplicate_and_conflict_summary", [])
+    if not dup_rows:
+        return False
+    lookup = {
+        row.get("Metric"): row.get("Value")
+        for row in dup_rows
+        if isinstance(row, dict)
+    }
+    p1_total = lookup.get("Total_Rows")
+    p1_extra = lookup.get("Exact_Extra_Duplicate_Rows")
+    if p1_total is None or p1_extra is None:
+        return False
+    return int(round(float(p1_total))) == int(row_count) and int(round(float(p1_extra))) == 0
+
+
 def prepare_or_load_raw_splits(
     raw_parquet_path: str,
     phase1_json_path: str,
@@ -268,30 +285,35 @@ def prepare_or_load_raw_splits(
     target_col: str = "Attack",
     seed: int = SEED,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    all_exist = all(
-        os.path.isfile(path) for path in (train_path, val_path, test_path, meta_json_path)
-    )
-    if not all_exist:
+    cache_valid = False
+    if all(os.path.isfile(path) for path in (train_path, val_path, test_path, meta_json_path)):
+        with open(meta_json_path, "r", encoding="utf-8") as handle:
+            existing_meta = json.load(handle)
+        cache_valid = existing_meta.get("pipeline_version") == PHASE2_META_VERSION
+
+    if not cache_valid:
         raw_df = pd.read_parquet(raw_parquet_path, engine="pyarrow")
         phase1_data = _load_phase1_lookup(phase1_json_path)
         dropped_columns_df = _build_dropped_columns_table(raw_df, phase1_data)
 
+        rows_before = int(len(raw_df))
+        before_vc = raw_df[target_col].value_counts(dropna=False).sort_values(ascending=False)
         drop_all = [DROPPED_TARGET_COL] + list(DROPPED_FEATURE_COLS)
         kept_cols = [col for col in raw_df.columns if col not in drop_all]
-        pruned_df = raw_df.loc[:, kept_cols].copy()
-        del raw_df
-        gc.collect()
 
-        rows_before = int(len(pruned_df))
-        dup_mask = pruned_df.duplicated(keep="first")
-        dup_removed = int(dup_mask.sum())
-
-        before_vc = pruned_df[target_col].value_counts(dropna=False).sort_values(ascending=False)
-        dup_vc = pruned_df.loc[dup_mask, target_col].value_counts(dropna=False)
-
-        dedup_df = pruned_df.loc[~dup_mask].reset_index(drop=True)
-        del pruned_df, dup_mask
-        gc.collect()
+        if _phase1_exact_dup_verified_zero(phase1_data, rows_before):
+            dup_removed = 0
+            dup_vc = pd.Series(dtype=np.int64)
+            dedup_df = raw_df.loc[:, kept_cols].reset_index(drop=True)
+            del raw_df
+            gc.collect()
+        else:
+            raw_dup_mask = raw_df.duplicated(keep="first")
+            dup_removed = int(raw_dup_mask.sum())
+            dup_vc = raw_df.loc[raw_dup_mask, target_col].value_counts(dropna=False)
+            dedup_df = raw_df.loc[~raw_dup_mask, kept_cols].reset_index(drop=True)
+            del raw_df, raw_dup_mask
+            gc.collect()
 
         rows_after = int(len(dedup_df))
         after_vc = dedup_df[target_col].value_counts(dropna=False)
@@ -305,8 +327,8 @@ def prepare_or_load_raw_splits(
                 {
                     "Attack": str(cls_name),
                     "Rows_Before_Dedup": nb,
-                    "Duplicate_Rows_Removed": nd,
-                    "Duplicate_Removed_Pct": round((nd / nb) * 100.0, 2) if nb > 0 else 0.0,
+                    "Raw_45Col_Duplicates_Removed": nd,
+                    "Duplicate_Removed_Pct": round((nd / nb) * 100.0, 4) if nb > 0 else 0.0,
                     "Rows_After_Dedup": na,
                     "Post_Dedup_Class_Pct": round((na / rows_after) * 100.0, 4) if rows_after > 0 else 0.0,
                 }
@@ -330,20 +352,22 @@ def prepare_or_load_raw_splits(
         train_idx.sort()
         val_idx.sort()
         test_idx.sort()
+        del all_indices, temp_idx, y_codes
+        gc.collect()
 
-        overlap_tv = len(set(train_idx.tolist()) & set(val_idx.tolist()))
-        overlap_tt = len(set(train_idx.tolist()) & set(test_idx.tolist()))
-        overlap_vt = len(set(val_idx.tolist()) & set(test_idx.tolist()))
-        total_overlap = int(overlap_tv + overlap_tt + overlap_vt)
+        overlap_tv = int(np.intersect1d(train_idx, val_idx, assume_unique=True).size)
+        overlap_tt = int(np.intersect1d(train_idx, test_idx, assume_unique=True).size)
+        overlap_vt = int(np.intersect1d(val_idx, test_idx, assume_unique=True).size)
+        total_overlap = overlap_tv + overlap_tt + overlap_vt
         assert total_overlap == 0
         assert (len(train_idx) + len(val_idx) + len(test_idx)) == rows_after
 
         dedup_summary_df = pd.DataFrame(
             [
                 {"Metric": "Rows_Before_Dedup", "Value": rows_before},
-                {"Metric": "Exact_Duplicate_Rows_Removed", "Value": dup_removed},
+                {"Metric": "Raw_45Col_Exact_Duplicates_Removed", "Value": dup_removed},
                 {
-                    "Metric": "Exact_Duplicate_Removed_Pct",
+                    "Metric": "Raw_45Col_Duplicate_Removed_Pct",
                     "Value": round((dup_removed / rows_before) * 100.0, 4) if rows_before > 0 else 0.0,
                 },
                 {"Metric": "Rows_After_Dedup", "Value": rows_after},
@@ -406,6 +430,7 @@ def prepare_or_load_raw_splits(
         split_summary_df = pd.DataFrame(split_rows)
 
         meta_payload = {
+            "pipeline_version": PHASE2_META_VERSION,
             "seed": int(seed),
             "dropped_columns": dropped_columns_df.to_dict(orient="records"),
             "dedup_summary": dedup_summary_df.to_dict(orient="records"),
@@ -729,28 +754,35 @@ class NetFlowFeatureEngineer(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X: pd.DataFrame) -> pd.DataFrame:
-        clipped_data: dict[str, np.ndarray] = {}
+        log_set = set(self.log_cols_)
+        prim_set = set(PROTECTED_RATIO_PRIMITIVES)
+        prim_data: dict[str, np.ndarray] = {}
+        out_cols: dict[str, np.ndarray] = {}
+
         for col in self.kept_input_cols_:
             arr = X[col].to_numpy(dtype=np.float64, copy=False)
             if col in self.clip_bounds_:
                 low_b, high_b = self.clip_bounds_[col]
-                clipped_data[col] = np.clip(arr, low_b, high_b)
+                clipped = np.clip(arr, low_b, high_b)
             else:
-                clipped_data[col] = arr
+                clipped = arr
+            if col in prim_set:
+                prim_data[col] = clipped
+            if col in log_set:
+                out_cols[col] = _signed_log1p(clipped).astype(np.float32, copy=False)
+            else:
+                out_cols[col] = clipped.astype(np.float32, copy=False)
 
-        ratio_data = _compute_ratio_features(clipped_data)
-        all_data = dict(clipped_data)
-        all_data.update(ratio_data)
-        log_set = set(self.log_cols_)
-
-        out_cols = {}
-        for col in self.feature_names_out_:
-            vals = all_data[col]
+        ratio_data = _compute_ratio_features(prim_data)
+        del prim_data
+        for col, vals in ratio_data.items():
             if col in log_set:
                 out_cols[col] = _signed_log1p(vals).astype(np.float32, copy=False)
             else:
                 out_cols[col] = vals.astype(np.float32, copy=False)
-        return pd.DataFrame(out_cols, index=X.index)
+        del ratio_data
+        ordered_cols = {col: out_cols[col] for col in self.feature_names_out_}
+        return pd.DataFrame(ordered_cols, index=X.index)
 
 
 class PandasRobustScaler(BaseEstimator, TransformerMixin):
@@ -760,7 +792,7 @@ class PandasRobustScaler(BaseEstimator, TransformerMixin):
     def fit(self, X: pd.DataFrame, y=None):
         self.feature_names_out_ = list(X.columns)
         self.scaler_ = RobustScaler(quantile_range=self.quantile_range)
-        self.scaler_.fit(X.to_numpy(dtype=np.float64, copy=False))
+        self.scaler_.fit(X.to_numpy(dtype=np.float32, copy=False))
 
         q_low_pct, q_high_pct = self.quantile_range
         effective_scale = self.scaler_.scale_.astype(np.float64, copy=True)
