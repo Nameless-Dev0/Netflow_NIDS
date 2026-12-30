@@ -313,3 +313,175 @@ def plot_min_ttl_distribution(
         y_limits=(0.0, 265.0),
         class_order=class_order,
     )
+
+
+def plot_correlation_heatmap(
+    corr_df: pd.DataFrame,
+    title: str,
+) -> Figure:
+    mask = np.triu(np.ones_like(corr_df.to_numpy(), dtype=bool), k=1)
+    fig, ax = plt.subplots(figsize=(11.5, 9.5))
+    sns.heatmap(
+        corr_df,
+        mask=mask,
+        cmap="coolwarm",
+        vmin=-1.0,
+        vmax=1.0,
+        center=0.0,
+        square=True,
+        annot=False,
+        linewidths=0.25,
+        linecolor="white",
+        cbar_kws={"shrink": 0.72, "label": "Correlation"},
+        ax=ax,
+    )
+    ax.tick_params(axis="x", labelsize=7.5, rotation=90)
+    ax.tick_params(axis="y", labelsize=7.5, rotation=0)
+    _apply_clean_title(ax, title)
+    fig.tight_layout()
+    return fig
+
+
+def plot_mutual_information_bars(mi_df: pd.DataFrame) -> Figure:
+    ordered = mi_df.sort_values("Mutual_Information", ascending=True).reset_index(drop=True)
+    fig, ax = plt.subplots(figsize=(10.0, 7.5))
+    bars = ax.barh(
+        ordered["Feature"],
+        ordered["Mutual_Information"],
+        color="steelblue",
+        edgecolor="none",
+    )
+    max_val = float(ordered["Mutual_Information"].max()) if len(ordered) > 0 else 1.0
+    ax.set_xlim(right=max_val * 1.18 if max_val > 0 else 1.0)
+    ax.set_xlabel("Mutual Information (nats)")
+    ax.set_ylabel("Feature")
+    ax.tick_params(axis="y", labelsize=8.0)
+    ax.grid(axis="x", linestyle="--", alpha=0.35)
+    ax.set_axisbelow(True)
+
+    for bar, score in zip(bars, ordered["Mutual_Information"]):
+        ax.text(
+            float(score) + (max_val * 0.012 if max_val > 0 else 0.01),
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{float(score):.3f}",
+            va="center",
+            ha="left",
+            fontsize=7.5,
+            color="black",
+        )
+
+    _apply_clean_title(ax, "Feature Mutual Information Scores with Attack")
+    sns.despine(ax=ax)
+    fig.tight_layout()
+    return fig
+
+
+def plot_chi_square_bars(chi2_df: pd.DataFrame) -> Figure:
+    ordered = chi2_df.sort_values("Chi2_Statistic", ascending=True).reset_index(drop=True)
+    safe_vals = np.maximum(ordered["Chi2_Statistic"].to_numpy(dtype=np.float64), 1.0)
+    fig, ax = plt.subplots(figsize=(10.0, 7.5))
+    ax.barh(ordered["Feature"], safe_vals, color="steelblue", edgecolor="none")
+    ax.set_xscale("log")
+    ax.set_xlabel("Chi-Square Statistic (Log Scale)")
+    ax.set_ylabel("Feature")
+    ax.tick_params(axis="y", labelsize=8.0)
+    ax.grid(axis="x", linestyle="--", alpha=0.35)
+    ax.set_axisbelow(True)
+    _apply_clean_title(ax, "Chi Square Statistics with Attack Log Scale")
+    sns.despine(ax=ax)
+    fig.tight_layout()
+    return fig
+
+
+def plot_pca_cumulative_variance(
+    pca_variance_df: pd.DataFrame,
+    thresholds_df: pd.DataFrame,
+) -> Figure:
+    fig, ax = plt.subplots(figsize=(9.5, 5.0))
+    ax.plot(
+        pca_variance_df["Component"],
+        pca_variance_df["Cumulative_Variance_Pct"],
+        marker="o",
+        markersize=4.0,
+        linewidth=1.8,
+        color="steelblue",
+        label="Cumulative Variance",
+    )
+
+    ref_specs = [
+        ("Variance_Ge_90Pct", 90.0, "dimgray", "90% Threshold"),
+        ("Variance_Ge_95Pct", 95.0, "darkorange", "95% Threshold"),
+        ("Variance_Ge_99Pct", 99.0, "seagreen", "99% Threshold"),
+    ]
+    thr_lookup = dict(
+        zip(thresholds_df["Criterion"], thresholds_df["Components_Required"])
+    )
+    for crit, level, color_name, base_label in ref_specs:
+        k_req = thr_lookup.get(crit)
+        label_str = f"{base_label} (k={int(k_req)})" if k_req is not None else base_label
+        ax.axhline(level, linestyle="--", linewidth=1.1, color=color_name, label=label_str)
+
+    ax.set_ylim(0.0, 103.0)
+    ax.set_xlim(1, int(pca_variance_df["Component"].max()))
+    ax.set_xlabel("Number of Principal Components")
+    ax.set_ylabel("Cumulative Explained Variance (%)")
+    ax.grid(True, linestyle="--", alpha=0.35)
+    ax.set_axisbelow(True)
+    ax.legend(loc="lower right", frameon=False)
+    _apply_clean_title(ax, "PCA Cumulative Explained Variance on Training Split")
+    sns.despine(ax=ax)
+    fig.tight_layout()
+    return fig
+
+
+def plot_pca_scatter_2d(
+    pca_sample_df: pd.DataFrame,
+    target_col: str = "Attack",
+    class_order: list[str] | None = None,
+) -> Figure:
+    present_classes = list(pca_sample_df[target_col].astype(str).unique())
+    if class_order is None:
+        resolved_order = sorted(present_classes)
+    else:
+        resolved_order = [str(c) for c in class_order if str(c) in set(present_classes)]
+
+    colors = sns.color_palette("tab10", n_colors=max(len(resolved_order), 1))
+    fig, ax = plt.subplots(figsize=(10.0, 6.0))
+    atk_str = pca_sample_df[target_col].astype(str)
+
+    for idx, cls_name in enumerate(resolved_order):
+        mask = (atk_str == cls_name).to_numpy()
+        ax.scatter(
+            pca_sample_df.loc[mask, "PC1"],
+            pca_sample_df.loc[mask, "PC2"],
+            s=12,
+            alpha=0.45,
+            color=colors[idx],
+            edgecolors="none",
+            label=cls_name,
+        )
+
+    pc1_vals = pca_sample_df["PC1"].to_numpy(dtype=np.float64)
+    pc2_vals = pca_sample_df["PC2"].to_numpy(dtype=np.float64)
+    x_lo, x_hi = np.percentile(pc1_vals, [0.5, 99.5])
+    y_lo, y_hi = np.percentile(pc2_vals, [0.5, 99.5])
+    x_pad = max((x_hi - x_lo) * 0.05, 0.1)
+    y_pad = max((y_hi - y_lo) * 0.05, 0.1)
+    ax.set_xlim(x_lo - x_pad, x_hi + x_pad)
+    ax.set_ylim(y_lo - y_pad, y_hi + y_pad)
+
+    ax.set_xlabel("PC1")
+    ax.set_ylabel("PC2")
+    ax.grid(True, linestyle="--", alpha=0.3)
+    ax.set_axisbelow(True)
+    ax.legend(
+        title="Attack Class",
+        bbox_to_anchor=(1.02, 1.0),
+        loc="upper left",
+        frameon=False,
+        markerscale=2.0,
+    )
+    _apply_clean_title(ax, "First Two Principal Components by Attack Class")
+    sns.despine(ax=ax)
+    fig.tight_layout()
+    return fig

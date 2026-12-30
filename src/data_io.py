@@ -3,6 +3,7 @@ import json
 import math
 import os
 import random
+import joblib
 import numpy as np
 import pandas as pd
 
@@ -11,6 +12,23 @@ RAW_CSV_PATH = "/content/drive/MyDrive/GP_WORK/data/NF-ToN-IoT-v2.csv"
 ARTIFACTS_DIR = "/content/drive/MyDrive/GP_WORK/artifacts"
 RAW_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/nf_ton_iot_v2_raw.parquet"
 PHASE1_AUDIT_JSON_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/phase1_audit_summary.json"
+PHASE2_CLEANING_META_JSON_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/phase2_cleaning_split_meta.json"
+PHASE2_SUMMARY_JSON_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/phase2_summary.json"
+TRAIN_RAW_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/train_raw.parquet"
+VAL_RAW_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/val_raw.parquet"
+TEST_RAW_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_raw.parquet"
+TRAIN_ENG_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/train_engineered.parquet"
+VAL_ENG_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/val_engineered.parquet"
+TEST_ENG_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_engineered.parquet"
+TRAIN_SCALED_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/train_scaled.parquet"
+VAL_SCALED_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/val_scaled.parquet"
+TEST_SCALED_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_scaled.parquet"
+TRAIN_PCA95_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/train_pca95.parquet"
+VAL_PCA95_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/val_pca95.parquet"
+TEST_PCA95_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_pca95.parquet"
+FEATURE_ENGINEER_JOBLIB_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/feature_engineer.joblib"
+ROBUST_SCALER_JOBLIB_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/robust_scaler.joblib"
+PCA95_JOBLIB_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/pca_95.joblib"
 
 EXPECTED_FEATURES = [
     "IPV4_SRC_ADDR",
@@ -192,6 +210,33 @@ def save_json_artifact(payload: dict, output_path: str) -> None:
     tmp_path = output_path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as handle:
         json.dump(safe_payload, handle, indent=2, allow_nan=False)
+    os.replace(tmp_path, output_path)
+    assert os.path.isfile(output_path)
+    assert os.path.getsize(output_path) > 0
+
+
+def save_parquet_artifact(df: pd.DataFrame, output_path: str) -> None:
+    parent_dir = os.path.dirname(output_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    tmp_path = output_path + ".tmp.parquet"
+    df.to_parquet(
+        tmp_path,
+        engine="pyarrow",
+        compression="snappy",
+        index=False,
+    )
+    os.replace(tmp_path, output_path)
+    assert os.path.isfile(output_path)
+    assert os.path.getsize(output_path) > 0
+
+
+def save_joblib_artifact(obj, output_path: str) -> None:
+    parent_dir = os.path.dirname(output_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    tmp_path = output_path + ".tmp.joblib"
+    joblib.dump(obj, tmp_path, compress=3)
     os.replace(tmp_path, output_path)
     assert os.path.isfile(output_path)
     assert os.path.getsize(output_path) > 0
