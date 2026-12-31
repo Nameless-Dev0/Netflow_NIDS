@@ -32,6 +32,9 @@ PCA95_JOBLIB_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/pca_95.joblib"
 GRID_RESULTS_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/grid_search_results.parquet"
 BEST_MODELS_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/best_validation_models.parquet"
 TUNING_SUMMARY_JSON_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/tuning_summary.json"
+EVAL_COMPARISON_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_model_comparison.parquet"
+EVAL_PER_CLASS_F1_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_per_class_f1.parquet"
+EVAL_SUMMARY_JSON_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_evaluation_summary.json"
 
 EXPECTED_FEATURES = [
     "IPV4_SRC_ADDR",
