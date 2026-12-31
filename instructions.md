@@ -146,21 +146,28 @@ PHASE 1: DATA AUDIT AND EDA (01_eda_and_audit.ipynb)
    - Top protocols (L7_PROTO and PROTOCOL) by Attack class.
    - Focused distribution/box plots for key anomalous or skewed features (FLOW_DURATION_MILLISECONDS, IN_BYTES, OUT_BYTES, MIN_TTL).
 
-PHASE 2: RELATIONSHIPS AND FEATURE ENGINEERING (02_feature_analysis_and_engineering.ipynb)
-1. Drop verified leakage columns, exporter artifact columns, and exact duplicates before splitting. Document every dropped column with quantitative evidence.
-2. Compute and plot standard feature relationships only (do not use niche statistical tests):
-   - Pearson and Spearman correlation heatmaps (cleanly formatted, listing collinear pairs with abs(r) >= 0.85).
-   - Mutual Information scores between each remaining feature and Attack (sorted horizontal bar chart).
-   - Chi-square test scores for discrete/categorical and non-negative features against Attack (sorted horizontal bar chart).
-3. Feature engineering pipeline (scikit-learn compatible transformer operating on pandas DataFrames, fitted exclusively on the training split):
-   - Handle extreme skew in heavy-tailed byte, packet, throughput, and duration features using log1p (or signed log1p where needed); verify skewness before and after.
-   - Handle outliers via domain-valid clipping (bounds fit on train only) and add leak-free ratio features (byte ratio, packet ratio, mean packet size in/out) where useful.
-   - Apply RobustScaler (fit on train only) so Logistic Regression receives properly scaled inputs; keep unscaled/log-transformed features available for tree models. Do not apply PCA or blind Chi-square pruning.
+PHASE 2: RELATIONSHIPS, FEATURE ENGINEERING, AND PCA (02_feature_analysis_and_engineering.ipynb)
+1. Drop verified leakage columns, exporter artifact columns, and exact duplicates before splitting and before computing model transforms. Document every dropped column with quantitative evidence.
+2. Perform the stratified 60-20-20 split into Train (60%), Validation (20%), and Test (20%) using SEED = 42 and save the raw split Parquet files so all feature analysis, scalers, and PCA transformers fit strictly on the training split with zero test leakage.
+3. Compute and plot feature-to-feature and feature-to-target relationships on the training split (using a documented stratified subsample where needed for runtime):
+   - Spearman rank correlation heatmap and Pearson correlation heatmap; list all collinear feature pairs with abs(r) >= 0.85 and resolve redundancy.
+   - Mutual Information scores between every remaining feature and Attack (horizontal bar chart).
+   - Chi-square test statistics for discrete/non-negative features against Attack (horizontal bar chart and summary table).
+4. Feature engineering pipeline (scikit-learn compatible transformer operating on pandas DataFrames, fitted exclusively on the training split):
+   - Handle heavy right-skew in byte, packet, throughput, and duration counters using log1p (or signed log1p where negative values exist); verify skewness before and after.
+   - Handle extreme outliers via domain-valid clipping (bounds fitted on train only) and add environment-invariant ratio features (for example, byte ratio, packet ratio, mean packet size in/out, flow symmetry).
+   - Fit RobustScaler exclusively on the engineered training split to produce a scaled representation for Logistic Regression and PCA while retaining the unscaled log-engineered representation for tree ensembles.
+5. Principal Component Analysis (PCA) feature extraction and diagnostics (fitted exclusively on the scaled training split):
+   - Fit full PCA on the scaled training matrix and plot the cumulative explained variance curve (plain-text alphanumeric title only) to identify the intrinsic dimensionality at 90%, 95%, and 99% variance thresholds.
+   - Report the top feature loadings for the first three principal components in a compact table to verify which flow behaviors drive variance.
+   - Generate a clean 2D scatter plot of PC1 vs PC2 on a small stratified training subsample (alpha-blended, uncluttered legend) to inspect class overlap across Attack categories.
+   - Save a fitted PCA transformer retaining 95% cumulative variance (and optionally test fixed component counts such as 10, 15, and 25 if fewer than 95% variance) and export both the engineered splits and the PCA-transformed splits to `/content/drive/MyDrive/GP_WORK/artifacts/`.
 
 PHASE 3: SPLIT, MODELS, AND GRID SEARCH (03_modeling_and_tuning.ipynb)
 1. Perform a stratified 60-20-20 split into Train (60%), Validation (20%), and Test (20%) using SEED = 42 after deduplication. Save split Parquet files via pandas. Never touch the Test set during preprocessing fit or hyperparameter tuning.
 2. Handle class imbalance using inverse-frequency class weights (N / (K * N_c)) rather than SMOTE.
 3. Train and tune the following models for multi-class classification of Attack:
+  - Train Logistic Regression on both the scaled engineered features and the PCA-transformed features (to test whether removing multicollinearity improves linear separation). Run an ablation comparing the best tree-based ensemble on full engineered features vs PCA-transformed features on the validation set.
    - Logistic Regression (multinomial, fitted on scaled features as a linear baseline)
    - Random Forest (scikit-learn)
    - Extra Trees (scikit-learn)
@@ -168,6 +175,7 @@ PHASE 3: SPLIT, MODELS, AND GRID SEARCH (03_modeling_and_tuning.ipynb)
    - LightGBM (hist / GPU)
    - CatBoost (MultiClass / GPU, if installable in Colab; otherwise HistGradientBoostingClassifier from scikit-learn)
 4. Hyperparameter tuning via Grid Search evaluated strictly on the 20% Validation set (using macro F1 as the primary selection metric):
+  - Include the PCA-based model variants in the consolidated test comparison table, measuring total inference time as PCA transform time plus model prediction time (in seconds and microseconds per sample) so the latency-accuracy tradeoff of PCA is directly visible.
    - Base each parameter grid on explicit evidence-based assumptions documented in markdown (for Logistic Regression: regularization strength C and solver; for tree ensembles: bounding max_depth to prevent memorizing lab artifacts, tuning min_child_weight / min_samples_leaf for minority-class stability, tuning learning_rate vs n_estimators and colsample_bytree / max_features).
    - Log validation scores and training time for every grid point and save the best estimator per model family.
 
@@ -177,10 +185,10 @@ PHASE 4: HELD-OUT TEST EVALUATION AND BENCHMARKING (04_evaluation_and_comparison
    - Training time (seconds)
    - Total test inference time (seconds) and average per-sample inference time (microseconds)
    - Accuracy
-   - Precision (macro and weighted)
-   - Recall (macro and weighted)
-   - F1 score (macro and weighted)
-   - ROC AUC (One-vs-Rest macro and weighted)
+   - Precision
+   - Recall 
+   - F1 score 
+   - ROC AUC
    - Serialized model size on disk (MB)
 3. Generate clean, uncluttered evaluation plots (strictly obeying the plain-text title rule):
    - Per-class F1 comparison across models.
@@ -191,27 +199,22 @@ PHASE 4: HELD-OUT TEST EVALUATION AND BENCHMARKING (04_evaluation_and_comparison
 
 Begin with Phase 1 now. Inspect the Colab workspace and dataset path first, then create the src/ modules and 01_eda_and_audit.ipynb.
 ```
-## Execution, Git, and Clean Output Rules
+## Execution, Git, and Colab Runtime Rules
 
-- **Zero Local Compute:** Never run `python`, `pip`, `pytest`, or any data/ML commands in the local VS Code terminal. Only lightweight `git` commands (`git status`, `git add`, `git commit`, `git push`) are permitted locally; all Python execution must occur exclusively inside Jupyter notebook cells attached to the remote Google Colab kernel.
-- **No Miscellaneous or Runtime Outputs:**
-  - Do not print or display any kernel, hardware, host, environment, or setup diagnostics anywhere in notebooks or `src/*.py` files (no `hostname`, `nproc`, `free -h`, `nvidia-smi`, package install logs, `git pull` stdout, Drive mount messages, or progress/debug banners).
-  - Suppress stdout/stderr in setup cells (Drive mount, Git sync, package installs) and keep any RAM/GPU sanity checks completely silent (raise an exception only if a requirement is not met).
-  - Notebooks must contain only analysis tables, evaluation metrics, and clean plots.
+- **Zero Local Compute:** Never run `python`, `pip`, `pytest`, or any data/ML commands in the local VS Code terminal. Lightweight `git` commands (`git status`, `git add`, `git commit`, `git push`) are permitted locally; all Python execution must occur exclusively inside Jupyter notebook cells attached to the remote Google Colab kernel.
 - **Git Version Control Workflow:**
-  - Repository: `https://github.com/Nameless-Dev0/Netflow_NIDS.git` (branch: `main`, public).
-  - Keep reusable code in `src/*.py` and thin notebooks in the root (`01_eda_and_audit.ipynb` through `04_evaluation_and_comparison.ipynb`).
-  - Never commit `.csv`, `.parquet`, or trained model binaries.
-  - Cell 1 of every notebook silently mounts Google Drive, clones or pulls `https://github.com/Nameless-Dev0/Netflow_NIDS.git` into `/content/Netflow_NIDS` over plain HTTPS (no tokens, `.env`, `userdata`, or `getpass`), adds `/content/Netflow_NIDS` to `sys.path`, and enables `%load_ext autoreload` with `%autoreload 2`—producing no cell output on success.
+  - Keep all reusable code in `src/*.py` and notebooks in the repository root (`01_eda_and_audit.ipynb` through `04_evaluation_and_comparison.ipynb`).
+  - Never commit `.csv`, `.parquet`, trained model binaries, or secrets. Keep `.gitignore` updated accordingly.
+  - Make small, logical commits at the end of each phase (for example, `phase 1: data audit and eda`).
+  - Cell 1 of every notebook must mount Google Drive and sync the GitHub repository into `/content/GP_WORK` (cloning if absent, otherwise `git pull --ff-only`) using `GITHUB_TOKEN` from `google.colab.userdata` (falling back to `getpass.getpass` if running via VS Code without Colab Secrets), then insert `/content/GP_WORK` into `sys.path` and enable `%load_ext autoreload` with `%autoreload 2`.
 - **Google Drive Data and Artifact Paths:**
-  - Dataset: `/content/drive/MyDrive/GP_WORK/data/NF-ToN-IoT-v2.csv`
-  - Checkpoints and outputs: `/content/drive/MyDrive/GP_WORK/artifacts/`
-- **Phase-by-Phase Verification Gate:**
-  - Work on one phase at a time. Never start the next phase automatically.
-  - For each phase:
-    1. Implement the phase's `src/*.py` modules and notebook cells.
-    2. Self-verify all files before handoff: zero comments/docstrings, plain-text alphanumeric-only plot titles without bolding or symbols, idempotent cells, no miscellaneous/runtime printouts, and no local compute invoked.
-    3. Present a concise phase summary (files created/edited, checks passed, and any findings or decisions) and pause for explicit approval to commit, push, and run on Colab.
-    4. After the notebook is executed on Colab, read its saved outputs, verify the results against the phase goals, report the verification findings, and wait for explicit go-ahead before beginning the next phase.
-- **Auto-Disconnect on Heavy Phases:**
-  - After saving all Phase 3 and Phase 4 artifacts to Google Drive, silently call `from google.colab import runtime; runtime.unassign()` in the final cell.
+  - Dataset path: `/content/drive/MyDrive/GP_WORK/data/NF-ToN-IoT-v2.csv`
+  - Checkpoints and outputs: save all Parquet splits, trained models, and evaluation JSON/CSV summaries to `/content/drive/MyDrive/GP_WORK/artifacts/`.
+- **Runtime Verification Guard (Cell 2 of Every Notebook):**
+  - Print hostname, CPU count, total RAM, and `nvidia-smi` output.
+  - Assert that host RAM is at least 40 GiB (abort if attached to a Standard RAM runtime).
+  - For Phases 3 and 4 (`03_modeling_and_tuning.ipynb` and `04_evaluation_and_comparison.ipynb`), assert that a CUDA GPU is available before training XGBoost, LightGBM, or CatBoost.
+- **Auto-Disconnect on Completion:**
+  - After saving all Phase 3 and Phase 4 artifacts to Google Drive, include a final cell calling `from google.colab import runtime; runtime.unassign()` so the GPU runtime releases automatically.
+- **Handoff Behavior:**
+  - After writing or updating `src/*.py` and notebook cells for a phase, commit and push changes (or pause for me to push) before running the notebook cells on the Colab kernel.
