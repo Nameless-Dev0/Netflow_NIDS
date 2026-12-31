@@ -34,7 +34,7 @@ from src.data_io import (
 )
 
 DROPPED_TARGET_COL = "Label"
-PHASE2_META_VERSION = "phase2_v2_raw45_dedup"
+SPLIT_META_VERSION = "raw45_dedup_v2"
 
 DROPPED_FEATURE_COLS = [
     "IPV4_SRC_ADDR",
@@ -96,30 +96,30 @@ def _signed_log1p(arr: np.ndarray) -> np.ndarray:
     return np.sign(arr64) * np.log1p(np.abs(arr64))
 
 
-def _load_phase1_lookup(phase1_json_path: str) -> dict:
-    if not phase1_json_path or not os.path.isfile(phase1_json_path):
+def _load_audit_lookup(audit_json_path: str) -> dict:
+    if not audit_json_path or not os.path.isfile(audit_json_path):
         return {}
-    with open(phase1_json_path, "r", encoding="utf-8") as handle:
+    with open(audit_json_path, "r", encoding="utf-8") as handle:
         return json.load(handle)
 
 
-def _build_dropped_columns_table(raw_df: pd.DataFrame, phase1_data: dict) -> pd.DataFrame:
+def _build_dropped_columns_table(raw_df: pd.DataFrame, audit_data: dict) -> pd.DataFrame:
     leak_map = {
         row["Feature"]: row
-        for row in phase1_data.get("leakage_summary", [])
+        for row in audit_data.get("leakage_summary", [])
         if "Feature" in row
     }
     dns_map = {
         row["Feature"]: row
-        for row in phase1_data.get("dns_ftp_sparsity", [])
+        for row in audit_data.get("dns_ftp_sparsity", [])
         if "Feature" in row
     }
-    icmp_rows = phase1_data.get("icmp_artifacts", [])
+    icmp_rows = audit_data.get("icmp_artifacts", [])
     non_icmp_row = next(
         (row for row in icmp_rows if row.get("Protocol_Group") == "All_Non_ICMP_Protocol_Ne_1"),
         {},
     )
-    ttl_eq_pct = phase1_data.get("min_ttl_equals_max_ttl_pct")
+    ttl_eq_pct = audit_data.get("min_ttl_equals_max_ttl_pct")
     if ttl_eq_pct is None and "MIN_TTL" in raw_df.columns and "MAX_TTL" in raw_df.columns:
         ttl_eq_pct = round(
             float((raw_df["MIN_TTL"].to_numpy() == raw_df["MAX_TTL"].to_numpy()).mean() * 100.0),
@@ -259,8 +259,8 @@ def _build_dropped_columns_table(raw_df: pd.DataFrame, phase1_data: dict) -> pd.
     return pd.DataFrame(rows)
 
 
-def _phase1_exact_dup_verified_zero(phase1_data: dict, row_count: int) -> bool:
-    dup_rows = phase1_data.get("duplicate_and_conflict_summary", [])
+def _audit_exact_dup_verified_zero(audit_data: dict, row_count: int) -> bool:
+    dup_rows = audit_data.get("duplicate_and_conflict_summary", [])
     if not dup_rows:
         return False
     lookup = {
@@ -268,16 +268,16 @@ def _phase1_exact_dup_verified_zero(phase1_data: dict, row_count: int) -> bool:
         for row in dup_rows
         if isinstance(row, dict)
     }
-    p1_total = lookup.get("Total_Rows")
-    p1_extra = lookup.get("Exact_Extra_Duplicate_Rows")
-    if p1_total is None or p1_extra is None:
+    audited_total = lookup.get("Total_Rows")
+    audited_extra = lookup.get("Exact_Extra_Duplicate_Rows")
+    if audited_total is None or audited_extra is None:
         return False
-    return int(round(float(p1_total))) == int(row_count) and int(round(float(p1_extra))) == 0
+    return int(round(float(audited_total))) == int(row_count) and int(round(float(audited_extra))) == 0
 
 
 def prepare_or_load_raw_splits(
     raw_parquet_path: str,
-    phase1_json_path: str,
+    audit_json_path: str,
     meta_json_path: str,
     train_path: str = TRAIN_RAW_PARQUET_PATH,
     val_path: str = VAL_RAW_PARQUET_PATH,
@@ -289,19 +289,19 @@ def prepare_or_load_raw_splits(
     if all(os.path.isfile(path) for path in (train_path, val_path, test_path, meta_json_path)):
         with open(meta_json_path, "r", encoding="utf-8") as handle:
             existing_meta = json.load(handle)
-        cache_valid = existing_meta.get("pipeline_version") == PHASE2_META_VERSION
+        cache_valid = existing_meta.get("pipeline_version") == SPLIT_META_VERSION
 
     if not cache_valid:
         raw_df = pd.read_parquet(raw_parquet_path, engine="pyarrow")
-        phase1_data = _load_phase1_lookup(phase1_json_path)
-        dropped_columns_df = _build_dropped_columns_table(raw_df, phase1_data)
+        audit_data = _load_audit_lookup(audit_json_path)
+        dropped_columns_df = _build_dropped_columns_table(raw_df, audit_data)
 
         rows_before = int(len(raw_df))
         before_vc = raw_df[target_col].value_counts(dropna=False).sort_values(ascending=False)
         drop_all = [DROPPED_TARGET_COL] + list(DROPPED_FEATURE_COLS)
         kept_cols = [col for col in raw_df.columns if col not in drop_all]
 
-        if _phase1_exact_dup_verified_zero(phase1_data, rows_before):
+        if _audit_exact_dup_verified_zero(audit_data, rows_before):
             dup_removed = 0
             dup_vc = pd.Series(dtype=np.int64)
             dedup_df = raw_df.loc[:, kept_cols].reset_index(drop=True)
@@ -430,7 +430,7 @@ def prepare_or_load_raw_splits(
         split_summary_df = pd.DataFrame(split_rows)
 
         meta_payload = {
-            "pipeline_version": PHASE2_META_VERSION,
+            "pipeline_version": SPLIT_META_VERSION,
             "seed": int(seed),
             "dropped_columns": dropped_columns_df.to_dict(orient="records"),
             "dedup_summary": dedup_summary_df.to_dict(orient="records"),
@@ -925,12 +925,12 @@ def _build_artifact_manifest() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def fit_and_export_phase2_representations(
+def fit_and_export_representations(
     train_raw_path: str = TRAIN_RAW_PARQUET_PATH,
     val_raw_path: str = VAL_RAW_PARQUET_PATH,
     test_raw_path: str = TEST_RAW_PARQUET_PATH,
     redundant_drop_cols: list[str] | None = None,
-    phase2_summary_json_path: str = "",
+    summary_json_path: str = "",
     target_col: str = "Attack",
     scatter_max_per_class: int = 1_500,
     seed: int = SEED,
@@ -1100,7 +1100,7 @@ def fit_and_export_phase2_representations(
 
     artifact_manifest_df = _build_artifact_manifest()
 
-    if phase2_summary_json_path:
+    if summary_json_path:
         summary_payload = {
             "seed": int(seed),
             "redundant_drop_cols": list(drop_tuple),
@@ -1115,7 +1115,7 @@ def fit_and_export_phase2_representations(
             "pca_top_loadings": pca_loadings_df.to_dict(orient="records"),
             "artifact_manifest": artifact_manifest_df.to_dict(orient="records"),
         }
-        save_json_artifact(summary_payload, phase2_summary_json_path)
+        save_json_artifact(summary_payload, summary_json_path)
 
     return {
         "skewness_df": skewness_df,

@@ -26,12 +26,12 @@ from src.data_io import (
     ARTIFACTS_DIR,
     FEATURE_ENGINEER_JOBLIB_PATH,
     PCA95_JOBLIB_PATH,
-    PHASE1_AUDIT_JSON_PATH,
-    PHASE2_CLEANING_META_JSON_PATH,
-    PHASE2_SUMMARY_JSON_PATH,
-    PHASE3_BEST_PARQUET_PATH,
-    PHASE3_GRID_PARQUET_PATH,
-    PHASE3_SUMMARY_JSON_PATH,
+    AUDIT_SUMMARY_JSON_PATH,
+    BEST_MODELS_PARQUET_PATH,
+    CLEANING_SPLIT_META_JSON_PATH,
+    GRID_RESULTS_PARQUET_PATH,
+    PREPROCESS_SUMMARY_JSON_PATH,
+    TUNING_SUMMARY_JSON_PATH,
     RAW_PARQUET_PATH,
     ROBUST_SCALER_JOBLIB_PATH,
     SEED,
@@ -53,8 +53,8 @@ from src.data_io import (
     save_parquet_artifact,
 )
 from src.preprocess import (
-    PHASE2_META_VERSION,
-    fit_and_export_phase2_representations,
+    SPLIT_META_VERSION,
+    fit_and_export_representations,
     prepare_or_load_raw_splits,
 )
 
@@ -67,19 +67,25 @@ TEST_PARQUET_PATHS = {
 }
 
 
-def ensure_phase3_splits() -> pd.DataFrame:
+def ensure_prepared_splits() -> pd.DataFrame:
     raw_paths = (TRAIN_RAW_PARQUET_PATH, VAL_RAW_PARQUET_PATH, TEST_RAW_PARQUET_PATH)
     raw_valid = False
-    if all(os.path.isfile(p) for p in raw_paths) and os.path.isfile(PHASE2_CLEANING_META_JSON_PATH):
-        with open(PHASE2_CLEANING_META_JSON_PATH, "r", encoding="utf-8") as handle:
-            meta = json.load(handle)
-        raw_valid = meta.get("pipeline_version") == PHASE2_META_VERSION
+    if all(os.path.isfile(p) for p in raw_paths):
+        if os.path.isfile(CLEANING_SPLIT_META_JSON_PATH):
+            with open(CLEANING_SPLIT_META_JSON_PATH, "r", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            raw_valid = meta.get("pipeline_version") == SPLIT_META_VERSION
+        elif os.path.isfile(RAW_PARQUET_PATH):
+            raw_valid = (
+                sum(int(pq.read_metadata(p).num_rows) for p in raw_paths)
+                == int(pq.read_metadata(RAW_PARQUET_PATH).num_rows)
+            )
 
     if not raw_valid:
         prepare_or_load_raw_splits(
             raw_parquet_path=RAW_PARQUET_PATH,
-            phase1_json_path=PHASE1_AUDIT_JSON_PATH,
-            meta_json_path=PHASE2_CLEANING_META_JSON_PATH,
+            audit_json_path=AUDIT_SUMMARY_JSON_PATH,
+            meta_json_path=CLEANING_SPLIT_META_JSON_PATH,
             train_path=TRAIN_RAW_PARQUET_PATH,
             val_path=VAL_RAW_PARQUET_PATH,
             test_path=TEST_RAW_PARQUET_PATH,
@@ -110,18 +116,18 @@ def ensure_phase3_splits() -> pd.DataFrame:
 
     if not derived_valid:
         redundant_cols = list(DEFAULT_REDUNDANT_DROP_COLS)
-        if os.path.isfile(PHASE2_SUMMARY_JSON_PATH):
-            with open(PHASE2_SUMMARY_JSON_PATH, "r", encoding="utf-8") as handle:
-                p2_summary = json.load(handle)
-            saved_cols = p2_summary.get("redundant_drop_cols")
+        if os.path.isfile(PREPROCESS_SUMMARY_JSON_PATH):
+            with open(PREPROCESS_SUMMARY_JSON_PATH, "r", encoding="utf-8") as handle:
+                prep_summary = json.load(handle)
+            saved_cols = prep_summary.get("redundant_drop_cols")
             if isinstance(saved_cols, list) and len(saved_cols) > 0:
                 redundant_cols = [str(c) for c in saved_cols]
-        fit_and_export_phase2_representations(
+        fit_and_export_representations(
             train_raw_path=TRAIN_RAW_PARQUET_PATH,
             val_raw_path=VAL_RAW_PARQUET_PATH,
             test_raw_path=TEST_RAW_PARQUET_PATH,
             redundant_drop_cols=redundant_cols,
-            phase2_summary_json_path=PHASE2_SUMMARY_JSON_PATH,
+            summary_json_path=PREPROCESS_SUMMARY_JSON_PATH,
             target_col="Attack",
             seed=SEED,
         )
@@ -353,9 +359,9 @@ def _tune_variant(
     return grid_rows, best_row, best_params
 
 
-def run_phase3_tuning(use_gpu: bool = True, seed: int = SEED) -> dict:
+def run_model_tuning(use_gpu: bool = True, seed: int = SEED) -> dict:
     configure_pandas_and_seeds(seed)
-    splits_df = ensure_phase3_splits()
+    splits_df = ensure_prepared_splits()
     weights_df, class_names, class_weight_dict = compute_class_weights_table()
     class_to_idx = {cls_name: idx for idx, cls_name in enumerate(class_names)}
     weights_arr = np.array([class_weight_dict[i] for i in range(len(class_names))], dtype=np.float32)
@@ -518,8 +524,8 @@ def run_phase3_tuning(use_gpu: bool = True, seed: int = SEED) -> dict:
         ]
     )
 
-    save_parquet_artifact(grid_df, PHASE3_GRID_PARQUET_PATH)
-    save_parquet_artifact(best_df, PHASE3_BEST_PARQUET_PATH)
+    save_parquet_artifact(grid_df, GRID_RESULTS_PARQUET_PATH)
+    save_parquet_artifact(best_df, BEST_MODELS_PARQUET_PATH)
     save_json_artifact(
         {
             "seed": int(seed),
@@ -532,7 +538,7 @@ def run_phase3_tuning(use_gpu: bool = True, seed: int = SEED) -> dict:
             "best_models": best_df.to_dict(orient="records"),
             "pca_ablation": pca_ablation_df.to_dict(orient="records"),
         },
-        PHASE3_SUMMARY_JSON_PATH,
+        TUNING_SUMMARY_JSON_PATH,
     )
     return {
         "grid_df": grid_df,

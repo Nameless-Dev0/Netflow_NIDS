@@ -824,7 +824,7 @@ def _metric_lookup(summary_df: pd.DataFrame, key_col: str, key_val: str, val_col
     return matched.iloc[0]
 
 
-def build_phase1_audit_summary(
+def build_audit_summary(
     df: pd.DataFrame,
     expected_features: list[str],
     schema_summary_df: pd.DataFrame,
@@ -873,7 +873,7 @@ def build_phase1_audit_summary(
                     "Unique_Values": int(df[col].nunique(dropna=False)),
                     "Top_Value_Pct": round(float(df[col].value_counts(normalize=True, dropna=False).iloc[0] * 100.0), 4),
                     "Key_Audit_Evidence": f"Mismatches vs Attack={mismatches}",
-                    "Phase2_Candidate_Action": "Drop_Target_Leakage",
+                    "Candidate_Action": "Drop_Target_Leakage",
                 }
             )
             continue
@@ -887,7 +887,7 @@ def build_phase1_audit_summary(
                     "Unique_Values": int(len(class_dist_df)),
                     "Top_Value_Pct": float(class_dist_df["Percentage"].iloc[0]),
                     "Key_Audit_Evidence": f"Classes={len(class_dist_df)}, minority_under_1pct={int(class_dist_df['Minority_Under_1Pct'].sum())}",
-                    "Phase2_Candidate_Action": "Keep_Target",
+                    "Candidate_Action": "Keep_Target",
                 }
             )
             continue
@@ -941,7 +941,7 @@ def build_phase1_audit_summary(
             action = "Review_Near_Zero_Variance"
         else:
             evidence = f"Unique={n_uniq}, top_pct={top_pct}%"
-            action = "Keep_For_Phase2_Analysis"
+            action = "Keep_For_Analysis"
 
         disp_rows.append(
             {
@@ -951,7 +951,7 @@ def build_phase1_audit_summary(
                 "Unique_Values": n_uniq,
                 "Top_Value_Pct": round(top_pct, 4),
                 "Key_Audit_Evidence": evidence,
-                "Phase2_Candidate_Action": action,
+                "Candidate_Action": action,
             }
         )
 
