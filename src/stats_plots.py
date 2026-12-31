@@ -3,6 +3,7 @@ import re
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.patches import Patch
 import numpy as np
 import pandas as pd
 import seaborn as sns
@@ -482,6 +483,41 @@ def plot_pca_scatter_2d(
         markerscale=2.0,
     )
     _apply_clean_title(ax, "First Two Principal Components by Attack Class")
+    sns.despine(ax=ax)
+    fig.tight_layout()
+    return fig
+
+
+def plot_validation_macro_f1(best_df: pd.DataFrame) -> Figure:
+    ordered = best_df.sort_values("Val_Macro_F1", ascending=True).reset_index(drop=True)
+    bar_colors = [
+        "darkorange" if str(rep) == "pca95" else "steelblue"
+        for rep in ordered["Representation"]
+    ]
+    fig, ax = plt.subplots(figsize=(9.5, 5.2))
+    bars = ax.barh(ordered["Model"], ordered["Val_Macro_F1"], color=bar_colors, edgecolor="none")
+    for bar, score in zip(bars, ordered["Val_Macro_F1"]):
+        val = float(score)
+        ax.text(
+            val + 0.012,
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{val:.4f}",
+            va="center",
+            ha="left",
+            fontsize=8.5,
+            color="black",
+        )
+    ax.set_xlim(0.0, 1.08)
+    ax.set_xlabel("Validation Macro F1")
+    ax.set_ylabel("Model Variant")
+    ax.grid(axis="x", linestyle="--", alpha=0.35)
+    ax.set_axisbelow(True)
+    legend_handles = [
+        Patch(facecolor="steelblue", label="Full Features"),
+        Patch(facecolor="darkorange", label="PCA95 Features"),
+    ]
+    ax.legend(handles=legend_handles, loc="lower right", frameon=False)
+    _apply_clean_title(ax, "Validation Macro F1 Across Tuned Models")
     sns.despine(ax=ax)
     fig.tight_layout()
     return fig

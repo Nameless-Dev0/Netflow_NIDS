@@ -29,6 +29,9 @@ TEST_PCA95_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/test_pca95.p
 FEATURE_ENGINEER_JOBLIB_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/feature_engineer.joblib"
 ROBUST_SCALER_JOBLIB_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/robust_scaler.joblib"
 PCA95_JOBLIB_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/pca_95.joblib"
+PHASE3_GRID_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/phase3_grid_results.parquet"
+PHASE3_BEST_PARQUET_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/phase3_best_models.parquet"
+PHASE3_SUMMARY_JSON_PATH = "/content/drive/MyDrive/GP_WORK/artifacts/phase3_tuning_summary.json"
 
 EXPECTED_FEATURES = [
     "IPV4_SRC_ADDR",
